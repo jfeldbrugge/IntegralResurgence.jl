@@ -337,7 +337,7 @@ end
 # In the second exponent, critical values far apart (t ≈ 1198i, 74i) and close together (5.5i, 5.3i,
 # 3.3i, on the same line) made the keyhole stem, shifted sideways by a large arc, run into a singular
 # point until the arcs rejoined the segment itself. Reference: Stokes constants from homotopy
-# continuation (Homotopy.jl, stokesHomotopy(f, [4, 4]; N = 4000), Morse normalisation), K[j, l] = K_jl,
+# continuation (HomotopyResurgence.jl, stokesHomotopy(f, [4, 4]; N = 4000), Morse normalisation), K[j, l] = K_jl,
 # with the saddle points ordered as Σref.
 @testset "Stokes constants of X₉ quartics (nine saddle points)" begin
     progress("Stokes constants of two X₉ quartics")
