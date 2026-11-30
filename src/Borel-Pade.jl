@@ -145,12 +145,22 @@ function laplace_direction(poles, zeros, θ₀; ϵ = 0.01, side = :above, maxang
 end
 
 """
-    BorelPadeResum(trans, k; ϵ = 0.01, side = :above, rtol = sqrt(eps(real(float(k)))))
+    BorelPadeResum(trans, k; ϵ = 0.01, side = :above, rtol = sqrt(eps(real(float(k)))), α = 1)
 
-Borel-Padé sum of the series Σₘ Tₘ/kᵐ (`trans.Ts`): the Borel transform Φ(t) = Σₘ Tₘ tᵐ/m! is
-replaced by its diagonal Padé approximant and Laplace transformed, k ∫₀^∞ e^{-kt} Φ(t) dt, which
-reproduces Σₘ Tₘ/kᵐ term by term. The Laplace ray runs in the Borel direction arg t = -arg k,
-unless it meets Padé's cut system, the rows of poles along which the approximant imitates the branch
+Borel-Padé sum of the series Σₘ Tₘ/kᵐ (`trans.Ts`): the Borel transform Φ(t) = Σₘ Tₘ tᵐ/Γ(m + α) is
+replaced by its diagonal Padé approximant and Laplace transformed, k^α ∫₀^∞ e^{-kt} t^{α-1} Φ(t) dt, which
+reproduces Σₘ Tₘ/kᵐ term by term (for α = 0: T₀ + ∫₀^∞ e^{-kt} Σ_{m≥1} Tₘ t^{m-1}/(m-1)! dt).
+
+The Borel parameter α decides how Padé sees the adjacent singularities. A neighbour whose terms carry
+k^γ e^{-kF} relative to the series gives Φ a simple pole at F when α = γ, which the approximant
+reproduces exactly, a logarithm when α = γ + 1, and a branch point otherwise, which it can only
+imitate by a row of poles (a cut). Choose α = γ. Series normalised with a common prefactor, so that
+their neighbours enter with the same power of k, need α = 0; the default α = 1 suits neighbours one
+power of k up. With the wrong α a weak neighbour close to the ray can go unresolved, or Padé's
+imitation of its cut can cross the ray: the sum then lands in the sector on the other side of that
+neighbour, off by its whole Stokes jump, without a warning.
+
+The Laplace ray runs in the Borel direction arg t = -arg k, unless it meets Padé's cut system, the rows of poles along which the approximant imitates the branch
 cuts of Φ (`laplace_direction`). Beyond such a cut the approximant converges to the wrong branch of Φ and
 the error stalls at e^{-Re(k t_c)}, with t_c the crossing point. The ray is then rotated to `side`
 (`:above` or `:below`), halfway to the next blocked direction (at most π/4 beyond the edge):
@@ -167,8 +177,8 @@ scales (`guard = true`, the default; `guard = false` restores the unconditional 
 The Laplace integral is computed in the precision of `k` (pass `k::BigFloat` for results beyond
 double precision). Returns `(integral, error)`.
 """
-function BorelPadeResum(trans, k; ϵ = 0.01, side = :above, rtol = sqrt(eps(real(float(k)))), guard = true)
-    r = _borel_pade_ray(trans, k; ϵ = ϵ, side = side, rtol = rtol, guard = guard)
+function BorelPadeResum(trans, k; ϵ = 0.01, side = :above, rtol = sqrt(eps(real(float(k)))), guard = true, α = 1)
+    r = _borel_pade_ray(trans, k; ϵ = ϵ, side = side, rtol = rtol, guard = guard, α = α)
     if r.stayed
         @warn "BorelPadeResum: the Laplace ray arg t = $(round(r.θ₀, digits = 3)) crosses Padé's cut " *
               "system at |t| ≈ $(round(r.crossing, sigdigits = 3)); integrating along it all the same, since " *
@@ -210,13 +220,22 @@ end
 
 # Borel-Padé sum along the Borel direction θ₀ = -arg k, rotated by δθ around Padé's cut system, unless the
 # rotation would sweep across poles whose Stokes jumps exceed the error of crossing the cut (`guard`).
-function _borel_pade_ray(trans, k; ϵ, side, rtol, guard = false)
-    borelTransform = BorelTransform(trans.Ts, big"1")    # Tₘ tᵐ / m!
+function _borel_pade_ray(trans, k; ϵ, side, rtol, guard = false, α = 1)
+    α >= 0 || error("BorelPadeResum: the Borel parameter α must be non-negative")
+    if iszero(α)                                         # T₀ + ∫ e^{-kt} Σ_{m≥1} Tₘ t^{m-1}/(m-1)! dt
+        T₀ = trans.Ts[1]
+        borelTransform = [trans.Ts[m+1] / gamma(big(m)) for m in 1:length(trans.Ts)-1]
+    else                                                 # k^α ∫ e^{-kt} t^{α-1} Σₘ Tₘ tᵐ/Γ(m + α) dt
+        T₀ = zero(trans.Ts[1])
+        borelTransform = BorelTransform(trans.Ts, big(α))
+    end
 
-    order = length(trans.Ts) ÷ 2 - 1
+    order = length(borelTransform) ÷ 2 - 1
     num, den = TaylorToPade(borelTransform, order, order)
 
-    integrand(t, k) = k * exp(-k * t) * PadeEvaluate(num, den, t)
+    integrand(t, k) = iszero(α) ? exp(-k * t) * PadeEvaluate(num, den, t) :
+                      isone(α) ? k * exp(-k * t) * PadeEvaluate(num, den, t) :
+                      k^α * t^(α - 1) * exp(-k * t) * PadeEvaluate(num, den, t)
 
     poles = Polynomials.roots(Polynomials.Polynomial(den))
     zeros = Polynomials.roots(Polynomials.Polynomial(num))
@@ -246,13 +265,14 @@ function _borel_pade_ray(trans, k; ϵ, side, rtol, guard = false)
 
     order = R == Float64 ? 7 : 40                       # high order beyond double precision
     int, err = quadgk(t -> cis(θ) * integrand(t * cis(θ), k), zero(R), R(Inf); rtol = rtol, order = order)
+    int += T₀
     return (integral = int, error = err, θ₀ = θ₀, δθ = δθ, width = width, stayed = stayed, rotation = rotation,
             crossing = crossing, crossing_cost = crossing_cost, swept = swept, swept_cost = swept_cost)
 end
 
 """
     BorelPadeResum(transseries, j, K, k; ϵ = 0.01, side = :above, depth = 3,
-                   rtol = sqrt(eps(real(float(k)))))
+                   rtol = sqrt(eps(real(float(k)))), α = 1)
 
 Borel sum of the series of saddle point j in the Borel direction arg t = -arg k, from the Borel-Padé
 sums of all series (`transseries`, a vector of `Expansion`s) and the Stokes constants K
@@ -265,11 +285,12 @@ singularities in between are added:
 with σ = +1 for `side = :above` (counter-clockwise rotation) and σ = -1 for `:below`. The sum runs over
 the l with K[j, l] ≠ 0 whose directions arg F_l lie strictly between -arg k and θ (more than `ϵ` from
 -arg k; a singularity on the ray itself gives the lateral sum, as for a single series). The S_l are
-computed in the same way, recursively up to `depth` levels. Returns `(integral, error)`.
+computed in the same way, recursively up to `depth` levels, all with the Borel parameter `α` of
+`BorelPadeResum(trans, k)`. Returns `(integral, error)`.
 """
 function BorelPadeResum(transseries::AbstractVector, j::Integer, K, k; ϵ = 0.01, side = :above, depth = 3,
-                        rtol = sqrt(eps(real(float(k)))))
-    r = _borel_pade_ray(transseries[j], k; ϵ = ϵ, side = side, rtol = rtol)
+                        rtol = sqrt(eps(real(float(k)))), α = 1)
+    r = _borel_pade_ray(transseries[j], k; ϵ = ϵ, side = side, rtol = rtol, α = α)
     value, err = r.integral, r.error
     σ = side === :above ? 1 : -1
     for l in eachindex(transseries)
@@ -279,7 +300,7 @@ function BorelPadeResum(transseries::AbstractVector, j::Integer, K, k; ϵ = 0.01
         crossed = r.δθ > 0 ? ϵ < δ < r.δθ : r.δθ < δ < -ϵ
         crossed || continue
         depth > 0 || error("BorelPadeResum: Stokes jump at singularity $l needed beyond the recursion depth")
-        Sl, el = BorelPadeResum(transseries, l, K, k; ϵ = ϵ, side = side, depth = depth - 1, rtol = rtol)
+        Sl, el = BorelPadeResum(transseries, l, K, k; ϵ = ϵ, side = side, depth = depth - 1, rtol = rtol, α = α)
         w = K[j, l] * exp(-k * F)
         value -= σ * w * Sl
         err += abs(w) * el

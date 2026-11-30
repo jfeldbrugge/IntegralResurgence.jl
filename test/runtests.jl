@@ -306,6 +306,36 @@ end end
     @test abs(w - ray) > 1e-3                                       # the unguarded rotation picks up the jump
 end end
 
+# The Borel parameter α: a series whose neighbours enter with the same power of k (test/data/pair_borel_series.txt,
+# adjacent singularities at 6.078 + 0.262i and 6.428 - 0.167i, on either side of the real ray). With α = 0 the
+# neighbours are simple poles of the Borel transform, the approximant places both, and the sum along the ray
+# agrees with the Laplace integrals at ±0.5°, inside the sector between them. With α = 1 they are logarithms,
+# the approximant misses the lower one, and the sum lands in the sector below it, off by its whole Stokes jump.
+@testset "Borel parameter α: neighbours with the same power of k" begin setprecision(BigFloat, 256) do
+    progress("Borel parameter α (pair-term series)")
+    lines = filter(l -> !startswith(l, "#"), readlines(joinpath(@__DIR__, "data", "pair_borel_series.txt")))
+    a = [complex(parse(BigFloat, split(l)[1]), parse(BigFloat, split(l)[2])) for l in lines]
+    e = Expansion(nothing, 0, 0, a)
+    k = big"2.0"
+    F = [6.078 + 0.262im, 6.428 - 0.167im]
+    pade(α) = (b = iszero(α) ? [a[m+1] / factorial(big(m - 1)) for m in 1:length(a)-1] : IntegralResurgence.BorelTransform(a, big(α));
+               o = length(b) ÷ 2 - 1; IntegralResurgence.TaylorToPade(b, o, o))
+    poles(nd) = IntegralResurgence.Polynomials.roots(IntegralResurgence.Polynomials.Polynomial(nd[2]))
+    ray(nd, θ) = a[1] + IntegralResurgence.quadgk(t -> cis(θ) * exp(-k * t * cis(θ)) * IntegralResurgence.PadeEvaluate(nd..., t * cis(θ)),
+                                                  big(0), big(Inf); rtol = big"1e-30", order = 40)[1]
+    p0, p1 = pade(0), pade(1)
+    @test all(f -> minimum(abs.(poles(p0) .- f)) < 0.05, F)        # α = 0 places both neighbours (within 0.031)
+    @test minimum(abs.(poles(p1) .- F[2])) > 0.3                    # α = 1 misses the lower one (nearest 0.36)
+    v0 = @test_logs (:warn, r"crosses Padé's cut system") match_mode = :any BorelPadeResum(e, k; rtol = big"1e-30", α = 0)[1]
+    v1 = @test_logs (:warn, r"crosses Padé's cut system") match_mode = :any BorelPadeResum(e, k; rtol = big"1e-30")[1]
+    jump = abs(ray(p0, deg2rad(big(-0.5))) - ray(p0, deg2rad(big(-2.5))))   # Stokes jump across 6.428 - 0.167i
+    @test jump > 1e-6 * abs(v0)
+    @test abs(v0 - ray(p0, deg2rad(big(0.5)))) < 1e-4 * jump        # α = 0: the sector between the neighbours
+    @test abs(v0 - ray(p0, deg2rad(big(-0.5)))) < 1e-4 * jump
+    @test abs(v1 - ray(p0, deg2rad(big(-2.5)))) < 2e-2 * jump       # α = 1: the sector below the lower neighbour
+    @test BorelPadeResum(e, k; rtol = big"1e-30", α = 1)[1] == v1   # the default is α = 1
+end end
+
 @testset "Gauss-Manin system of a complex multiple, f = c g" begin
     # the lifted Bessel exponent x + 1/x (P = 1 + x₁², Q = x₁), with real g and with c = -i
     progress("Gauss-Manin system of a complex multiple")
