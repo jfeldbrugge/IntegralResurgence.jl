@@ -419,4 +419,7 @@ end
 progress("hyperlogarithms and the Stokes constants by every method")
 include("hyperlogarithms.jl")
 
+progress("the Stokes update along a path of deformations")
+include("southeast_path.jl")
+
 progress("done")

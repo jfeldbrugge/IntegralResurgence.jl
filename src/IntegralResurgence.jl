@@ -26,7 +26,7 @@ module IntegralResurgence
     export Expansion, asymptotic, findPoles, findStokesConstants, BorelPadeResum
 
     # Relevance: South-East rule
-    export southeast, relevance
+    export southeast, southeast_path, stokes_update!, relevance
 
     # Asymptotics of the integral
     export transseries, singulants, divergence_rate, superasymptotic

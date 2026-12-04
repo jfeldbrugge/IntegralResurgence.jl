@@ -1,16 +1,32 @@
 # South-East rule: from adjacency (Stokes constants) to relevance (intersection numbers).
 #
-# For an exponent f bounded from below on ℝᵈ, rotate k ↦ k e^{iθ}. At θ = π/2 the integral is
-# Euclidean and ℝᵈ is a union of steepest-descent manifolds of the real critical points: these
-# are relevant (n_j = ±1, the sign fixed by the normalisation of the series), the complex critical
-# points are not (n_j = 0). Rotating back to θ = 0, the Borel singularities t_j = -iλ_j rotate
-# clockwise, and a relevant saddle x_j switches on x_l when t_j and t_l line up horizontally and
-# the saddles are adjacent:
-#     n_l ↦ n_l - n_j K_jl,
+# The Stokes phenomenon. Along a path of deformations (a phase of k, of the time, the lapse, the
+# couplings), the Borel singularities t_j = -iλ_j move, and the Laplace ray of each saddle point runs
+# from t_j to the right, along the positive real axis of the singulant F_jl = t_l - t_j. When F_jl
+# crosses the positive real axis, the ascent manifold of x_l sweeps through the thimble of x_j and
+#     n_l ↦ n_l + μ n_j K_jl,        μ = +1 when Im F_jl rises through zero, μ = -1 when it falls,
 # with K_jl = K[j, l] the Stokes constants in the convention of Berry & Howls (1991), as returned by
-# `stokes_constants`. Only edges pointing South-East, arg(t_l - t_j) ∈ [-π/2, 0], are crossed, from
-# steep to shallow. (The South-East paper of Aniceto, Feldbrugge & Howls writes the update as
-# n_l ↦ n_l + n_j K_lj with S⁺ - S⁻ = K_lj I^(l); its K_lj equals -K_jl of Berry & Howls.)
+# `stokes_constants`: the late terms read T_N^(j) ~ (1/2πi) Σ_l K_jl Σ_m Γ(N-m) F_jl^(m-N) T_m^(l).
+# `stokes_update!` applies the rule, and `southeast_path` follows it along a sampled path.
+#
+# The South-East rule. For an exponent f bounded from below on ℝᵈ, rotate k ↦ k e^{iθ}. At θ = π/2
+# the integral is Euclidean and ℝᵈ is a union of steepest-descent manifolds of the real critical
+# points: these are relevant (n_j = ±1, the sign fixed by the normalisation of the series), the complex
+# critical points are not (n_j = 0). Rotating back to θ = 0 turns every singulant clockwise in the
+# frame of the Laplace ray, F_jl ↦ e^{iθ} F_jl, so Im F_jl falls through zero, μ = -1, and the
+# crossings are the edges pointing South-East at θ = 0, arg(t_l - t_j) ∈ [-π/2, 0], from steep to
+# shallow (`southeast`):
+#     n_l ↦ n_l - n_j K_jl.
+# With μ = +1 the same rule reverses the rotation.
+#
+# Conventions in the literature. The South-East paper of Aniceto, Feldbrugge & Howls
+# (arXiv:2606.28271) defines K_jk by the same late-term relation (its eq. 15) but writes the update
+# with the opposite sign, n_k ↦ n_k + n_j K_jk (eqs. 44 and 46). With K from eq. 15 the minus sign
+# above is the one that reproduces the integral: for the Pearcey integral q⁴ + q²/2 + q at k = 6 it
+# switches on the complex saddle with n = +1 (error 2e-6 against the exact integral), the plus sign
+# with n = -1 (error 3e-2). The Crew & Feldbrugge manuscript defines K_lj by S⁺ - S⁻ = K_lj I^(l),
+# which equals -K_jl here, and writes the update as n_l ↦ n_l + n_j K_lj, in agreement with the rule
+# above.
 
 """
     morse_orientation(H, T0; atol = 1e-6) -> Int
@@ -66,6 +82,24 @@ function southeast_edges(Σ, K; include_vertical = false, atol = 1e-9)
 end
 
 """
+    stokes_update!(n, K, j, l, μ) -> n
+
+Update the intersection numbers `n` at the Stokes phenomenon in which the singulant
+F_jl = t_l - t_j crosses the positive real axis, i.e. t_l crosses the Laplace ray of saddle j:
+
+    n_l ↦ n_l + μ n_j K[j, l],
+
+with μ = +1 when Im F_jl rises through zero along the path of deformation and μ = -1 when it falls.
+`K[j, l]` is the Stokes constant in the convention of `stokes_constants` (Berry & Howls). The rule is
+its own inverse along the reversed path: crossing back with -μ restores n.
+"""
+function stokes_update!(n, K, j, l, μ)
+    μ in (1, -1) || error("stokes_update!: μ must be +1 or -1")
+    n[l] += μ * n[j] * K[j, l]
+    n
+end
+
+"""
     southeast(Σ, K, n0; include_vertical = false, verbose = false, atol = 1e-9)
 
 Apply the South-East rule to the Borel singularities Σ (t_j = -iλ_j), the Stokes constants K and
@@ -89,15 +123,99 @@ function southeast(Σ, K, n0; include_vertical = false, verbose = false, atol = 
     fired = []
     for e in southeast_edges(Σ, Kint; include_vertical = include_vertical, atol = atol)
         n[e.from] == 0 && continue
-        Δ = -n[e.from] * e.K
         abs(e.angle) <= atol &&
             @warn "southeast: edge $(e.from) → $(e.to) is horizontal; the integral lies on a Stokes line"
         any(f -> abs(f.angle - e.angle) <= atol && !isempty(intersect((f.from, f.to), (e.from, e.to))), fired) &&
             @warn "southeast: simultaneous transitions at angle $(rad2deg(e.angle))° share a saddle; the order is ambiguous"
         verbose && println("  edge $(e.from) → $(e.to) ($(round(rad2deg(e.angle), digits = 2))°): ",
-                           "n_$(e.to) = $(n[e.to]) + $Δ")
-        n[e.to] += Δ
+                           "n_$(e.to) = $(n[e.to]) - $(n[e.from] * e.K)")
+        # rotating k back from θ = π/2 to 0 turns F_jl clockwise: Im F_jl falls through zero, μ = -1
+        stokes_update!(n, Kint, e.from, e.to, -1)
         push!(fired, e)
+    end
+    n
+end
+
+"""
+    southeast_path(Σs, K, n0; ts = 1:length(Σs), verbose = false, atol = 1e-12) -> n
+
+Follow the intersection numbers along a path of deformations. `Σs[s]` holds the Borel singularities
+t_j = -iλ_j at the path point `ts[s]`, with the saddle points in the same order at every point, and
+`n0` the intersection numbers at the first point. Every crossing of the positive real axis by a
+singulant F_jl = t_l - t_j between consecutive points fires `stokes_update!` with μ = +1 when Im F_jl
+rises through zero and μ = -1 when it falls; the crossings apply in the order of the path, with the
+crossing point located by linear interpolation. Returns the intersection numbers at the last point.
+
+- `K[j, l]` are the Stokes constants (convention of `stokes_constants`), assumed constant along the
+  path. A warning flags a higher-order Stokes phenomenon, a singularity t_k crossing the segment from
+  t_j to t_l of an adjacent pair, after which K[j, l] changes and the result needs the updated K.
+- Sample the path finely enough that no singulant turns through the real axis twice between two
+  points, and that crossings of different pairs are ordered correctly. A warning flags two crossings
+  that share a saddle point and fall between the same two points.
+- A singulant that starts exactly on the real axis (a start on a Stokes line, such as the real saddle
+  points of a Euclidean start) counts as having started on the side it leaves to.
+
+Rotating k back from θ = π/2 to θ = 0, `Σs = [cis(θ) .* Σ for θ in range(π/2, 0, length = m)]` (the
+Borel plane in the frame of the Laplace ray), reproduces `southeast(Σ, K, n0)`.
+"""
+function southeast_path(Σs, K, n0; ts = 1:length(Σs), verbose = false, atol = 1e-12)
+    length(ts) == length(Σs) || error("southeast_path: ts and Σs differ in length")
+    m = length(first(Σs))
+    all(length(Σ) == m for Σ in Σs) || error("southeast_path: every point of the path needs $m singularities")
+    size(K) == (m, m) || error("southeast_path: K must be $(m)×$(m)")
+    Kint = round.(Int, real.(K))
+    maximum(abs, K - Kint; init = 0.0) < 1e-3 ||
+        @warn "southeast_path: K is not close to integers (max deviation $(maximum(abs, K - Kint)))"
+    adjacent = [(j, l) for j in 1:m, l in 1:m if j != l && Kint[j, l] != 0]
+    scale(s) = max(1, maximum(abs, Σs[s]))
+    # the last point (and its side of the real axis) at which Im F_jl was clearly non-zero
+    last = Dict{Tuple{Int,Int}, Int}()
+    events = []
+    for s in eachindex(Σs), (j, l) in adjacent
+        F = ComplexF64(Σs[s][l] - Σs[s][j])
+        abs(imag(F)) <= atol * scale(s) && continue
+        if haskey(last, (j, l))
+            r = last[(j, l)]
+            Fr = ComplexF64(Σs[r][l] - Σs[r][j])
+            if sign(imag(Fr)) != sign(imag(F))
+                q = imag(Fr) / (imag(Fr) - imag(F))         # linear interpolation of the crossing
+                if real(Fr + q * (F - Fr)) > 0
+                    push!(events, (t = ts[r] + q * (ts[s] - ts[r]), from = j, to = l,
+                                   μ = imag(F) > imag(Fr) ? 1 : -1, interval = (r, s)))
+                end
+            end
+        end
+        last[(j, l)] = s
+    end
+    sort!(events, by = e -> e.t)
+    for (a, e) in enumerate(events), b in a+1:length(events)
+        f = events[b]
+        f.interval == e.interval && !isempty(intersect((e.from, e.to), (f.from, f.to))) && (e.from, e.to) != (f.from, f.to) &&
+            @warn "southeast_path: crossings $(e.from)→$(e.to) and $(f.from)→$(f.to) share a saddle between the same two points; refine the path"
+    end
+    # higher-order Stokes phenomena: t_k crosses the segment between an adjacent pair (compared with the
+    # last point at which t_k lies clearly off the line through t_j and t_l)
+    for (j, l) in adjacent, k in 1:m
+        (j < l && k ∉ (j, l)) || continue                              # once per unordered pair
+        rel(p) = ComplexF64(Σs[p][k] - Σs[p][j]) / ComplexF64(Σs[p][l] - Σs[p][j])   # t_k in the frame t_j = 0, t_l = 1
+        r = 0
+        for s in eachindex(Σs)
+            z = rel(s)
+            abs(imag(z)) <= atol && continue
+            if r > 0 && sign(imag(rel(r))) != sign(imag(z))
+                q = imag(rel(r)) / (imag(rel(r)) - imag(z))
+                0 < real(rel(r) + q * (z - rel(r))) < 1 &&
+                    @warn "southeast_path: t_$(k) crosses the segment from t_$(j) to t_$(l) near t = $(ts[r] + q * (ts[s] - ts[r])) (higher-order Stokes phenomenon); K[$(j), $(l)] changes there"
+            end
+            r = s
+        end
+    end
+    n = collect(Int, n0)
+    for e in events
+        n[e.from] == 0 && continue
+        verbose && println("  t = $(round(e.t, sigdigits = 6)): $(e.from) → $(e.to), μ = $(e.μ): ",
+                           "n_$(e.to) = $(n[e.to]) + $(e.μ * n[e.from] * Kint[e.from, e.to])")
+        stokes_update!(n, Kint, e.from, e.to, e.μ)
     end
     n
 end

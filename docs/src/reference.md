@@ -45,6 +45,8 @@ plotAdjacencyPoles
 ```@docs
 relevance
 southeast
+southeast_path
+stokes_update!
 ```
 
 ## Approximations
